@@ -14,6 +14,7 @@ import com.tpe.paymentdomain.UlidGenerator;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -42,13 +43,14 @@ class TransmitRetriesIT extends GatewayStack {
         CSM.stubFor(post("/csm/v1/messages").willReturn(aResponse().withStatus(503)));
         // sendBy = START + 9 s
         publishCommand("TX-AC03", sendCreditTransfer("TX-AC03", START.minusSeconds(1)), UUID.randomUUID());
-        await().atMost(HANDLED).until(() -> sentToCsm().size() == 1);
+        retrySet("TX-AC03", 1);
 
         // the back-off is at most 1 s: each second of the service's time brings exactly one more attempt
         for (int second = 1; second <= 8; second++) {
             int attempts = second + 1;
             CLOCK.set(START.plusSeconds(second));
             await().atMost(HANDLED).until(() -> sentToCsm().size() == attempts);
+            retrySet("TX-AC03", attempts);
         }
         CLOCK.set(START.plusSeconds(9));
 
@@ -108,9 +110,10 @@ class TransmitRetriesIT extends GatewayStack {
         CSM.stubFor(post("/csm/v1/messages").inScenario("reset").whenScenarioStateIs("up")
                 .willReturn(aResponse().withStatus(202)));
         publishCommand("TX-RESET", sendCreditTransfer("TX-RESET", START.minusSeconds(1)), UUID.randomUUID());
-        await().atMost(HANDLED).until(() -> Integer.valueOf(1).equals(transfer("TX-RESET").get("transmit_attempts")));
+        // the first back-off is 200 ms, from the service's time when the attempt failed
+        await().atMost(HANDLED).until(() -> Integer.valueOf(1).equals(transfer("TX-RESET").get("transmit_attempts"))
+                && Timestamp.from(START.plusMillis(200)).equals(transfer("TX-RESET").get("next_transmit_at")));
 
-        // the first back-off is 200 ms
         CLOCK.set(START.plusMillis(199));
         await().during(QUIET).atMost(HANDLED).until(() -> sentToCsm().size() == 1);
         CLOCK.set(START.plusMillis(200));
@@ -125,7 +128,7 @@ class TransmitRetriesIT extends GatewayStack {
         CSM.stubFor(post("/csm/v1/messages").willReturn(aResponse().withStatus(503)));
         // sendBy = START + 9 s; the first attempt fails, the next is due at START + 200 ms
         publishCommand("TX-LEASE", sendCreditTransfer("TX-LEASE", START.minusSeconds(1)), UUID.randomUUID());
-        await().atMost(HANDLED).until(() -> sentToCsm().size() == 1);
+        retrySet("TX-LEASE", 1);
         CSM.resetRequests();
         CSM.stubFor(post("/csm/v1/messages").willReturn(aResponse().withStatus(202)));
         MsgId msgId = new MsgId((String) transfer("TX-LEASE").get("msg_id"));
@@ -142,5 +145,21 @@ class TransmitRetriesIT extends GatewayStack {
         await().during(QUIET).atMost(HANDLED).until(() -> sentToCsm().size() == 1);
         assertThat(transfer("TX-LEASE")).containsEntry("send_status", "SENT").containsEntry("transmit_attempts", 3);
         assertThat(events("TX-LEASE")).isEmpty();
+    }
+
+    /**
+     * Waits until the failed attempt {@code attempts} has set its retry. The claim counts the attempt and sets
+     * {@code next_transmit_at} to the end of its lease before the HTTP call; only once the call has failed does the
+     * transmitter read the clock to back off. A clock moved before then would push the retry past where the test
+     * expects it, and with the clock then frozen the row is never due again. A retry is at most 1 s ahead, a claim's
+     * lease 2 s.
+     */
+    private void retrySet(String txId, int attempts) {
+        await().atMost(HANDLED).until(() -> {
+            Map<String, Object> row = transfer(txId);
+            return Integer.valueOf(attempts).equals(row.get("transmit_attempts"))
+                    && row.get("next_transmit_at") instanceof Timestamp next
+                    && next.toInstant().isBefore(CLOCK.instant().plusMillis(1_500));
+        });
     }
 }
