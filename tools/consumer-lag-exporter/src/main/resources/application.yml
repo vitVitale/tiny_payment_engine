@@ -1,0 +1,15 @@
+spring:
+  application:
+    name: consumer-lag-exporter
+management:
+  endpoint:
+    health:
+      group:
+        # 00 §11: readiness includes Kafka connectivity
+        readiness:
+          include: readinessState,kafka
+server:
+  # 8096 is the invariant-checker's (00 §13)
+  port: 8097
+# tpe.consumer-lag-exporter (LagExporterProperties): bootstrap-servers, set per environment; client: the Kafka client
+# security settings of ADR-015 (principal svc-consumer-lag-exporter)

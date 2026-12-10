@@ -94,7 +94,7 @@ services:
       - "19095:19095"
 
   # ---- profile `observability` (specs/26-observability.md §13), off by default:
-  #   ./mvnw -pl tests/observability-sample,tools/invariant-checker -am package -DskipTests
+  #   ./mvnw -pl tests/observability-sample,tools/invariant-checker,tools/consumer-lag-exporter -am package -DskipTests
   #   docker compose -f deploy/docker-compose.yml --profile observability up -d --wait
   # Grafana on http://localhost:3000, OTLP on localhost:4317 / 4318. Tenant tpe-local.
 
@@ -243,6 +243,36 @@ services:
       retries: 60
     depends_on:
       postgres:
+        condition: service_healthy
+      alloy:
+        condition: service_started
+
+  # time-based consumer lag of every group (26 §10), two replicas of which one is active by group membership; no host
+  # port, Alloy scrapes each replica on the compose network. tools/consumer-lag-exporter, built beforehand
+  consumer-lag-exporter:
+    profiles: [observability]
+    image: eclipse-temurin:25.0.5_8-jre
+    command: ["java", "-jar", "/app/consumer-lag-exporter.jar"]
+    deploy:
+      replicas: 2
+    environment:
+      TPE_CONSUMER_LAG_EXPORTER_BOOTSTRAP_SERVERS: kafka:19092
+      OTEL_SERVICE_NAME: consumer-lag-exporter
+      # no service.instance.id: the replicas share this file; the agent labels each by its container (26 §3)
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=tpe,service.version=local,deployment.environment.name=local
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy:4317
+    labels:
+      tpe.io/scrape: "true"
+      tpe.io/port: "8097"
+    volumes:
+      - ../tools/consumer-lag-exporter/target/consumer-lag-exporter.jar:/app/consumer-lag-exporter.jar:ro
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8097 && printf 'GET /actuator/health/readiness HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+    depends_on:
+      kafka:
         condition: service_healthy
       alloy:
         condition: service_started
