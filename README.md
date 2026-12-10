@@ -34,6 +34,13 @@ release tag's providers against this commit's pacts (nightly and in the release 
 .github/scripts/pact-forward-check.sh
 ```
 
+The schema-compatibility check runs the last release tag's component suites against this checkout's Flyway migrations
+(CI on `main`; needs Docker). `SCHEMA_COMPAT_TAG` names another tag, e.g. a local scratch tag for a dry run:
+
+```bash
+.github/scripts/schema-compatibility-check.sh
+```
+
 ## Local stack
 
 PostgreSQL, Kafka and the mock OAuth2 issuer of
