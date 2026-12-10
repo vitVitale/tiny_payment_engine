@@ -365,7 +365,11 @@ Pipeline on every pull request and on `main`:
 1. `./mvnw -B verify` — compile, unit tests (including Pact consumer tests, which write the pact files), Testcontainers
    integration tests, ArchUnit, contract golden-sample tests, OpenAPI drift check, Enforcer rules.
 2. `./mvnw -B -Ppact-verify verify` — every provider verifies this commit's pacts and those of the last release in
-   `pacts/released/` ([20 §10.3](20-testing-strategy.md#103-verifying-pacts)).
+   `pacts/released/` ([20 §10.3](20-testing-strategy.md#103-verifying-pacts)). On `main`, and on demand, also the
+   schema-compatibility check of [20 §1](20-testing-strategy.md#1-test-levels) (`.github/scripts/schema-compatibility-check.sh`):
+   it checks out the last `v<version>` tag in a worktree and runs each service's component suite there, with Flyway
+   migrating from this commit's scripts (`spring.flyway.locations`), so a migration that breaks the release still
+   running during a rolling deploy fails (§9). Before the first release it logs that there is nothing to check.
 3. `plantuml -checkonly architecture/**/*.puml`; the traceability check of
    [20 §1](20-testing-strategy.md#1-test-levels) against `origin/main` (command in the [README](../README.md#traceability-check)).
 4. Build container images (Jib or Spring Boot buildpacks), tag with commit SHA; scan the dependency tree and the images,
