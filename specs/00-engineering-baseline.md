@@ -30,7 +30,7 @@ tiny_payment_engine/
 ├── tools/                          # operational tools, never on the payment path (26 §8, §10, §12)
 │   ├── slo-rules/                  # SLO files → Prometheus rules + SLO dashboards
 │   ├── consumer-lag-exporter/
-│   ├── invariant-checker/
+│   ├── invariant-checker/          # the global invariant checks (20 §3) and their production job (26 §12)
 │   └── traceability-check/         # CI check: every spec id has a test (20 §1); pending-ids baseline
 ├── tests/
 │   └── system-tests/               # end-to-end scenarios against the full docker-compose stack
@@ -71,7 +71,8 @@ Dependency rules (enforced by the Maven Enforcer plugin and ArchUnit):
 - `tools/*` MAY depend on `libs/*` and MUST NOT be called by any service. No module depends on a tool, with one
   exception: `tests/system-tests` depends on `tools/invariant-checker` in `test` scope, so the system tests run the
   same invariant checks as the soak and the production job ([20 §3](20-testing-strategy.md#3-global-invariants),
-  [26 §12](26-observability.md#12-production-invariant-checks)).
+  [26 §12](26-observability.md#12-production-invariant-checks)); the job's Spring Boot runtime is an `optional`
+  dependency of that module, so the system tests get the checks alone.
 - `csm-simulator` MUST NOT be packaged into any production image.
 
 ## 2. Technology stack
@@ -342,7 +343,7 @@ docker compose -f deploy/docker-compose.yml up -d --build    # whole stack incl.
 | Kafka | 9092 | |
 | mock OAuth2 issuer | 8099 | |
 | profile `observability` ([26 §13](26-observability.md#13-environments)): Grafana / OTLP gRPC, HTTP / Alloy UI | 3000 / 4317, 4318 / 12345 | |
-| profile `observability`: Mimir / Loki / Tempo / sample workload | 9009 / 3100 / 3200 / 8095 | |
+| profile `observability`: Mimir / Loki / Tempo / sample workload / invariant-checker | 9009 / 3100 / 3200 / 8095 / 8096 | |
 
 Profiles: `local` (compose hosts, debug logging off, funding endpoint enabled), `test` (Testcontainers),
 `systemtest` (compose stack with shortened deadlines and retry schedules, values in

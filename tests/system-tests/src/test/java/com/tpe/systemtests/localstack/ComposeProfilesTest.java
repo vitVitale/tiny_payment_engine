@@ -24,7 +24,7 @@ class ComposeProfilesTest {
 
         assertThat(namesWhere(services, false)).containsExactlyInAnyOrder("postgres", "kafka", "oauth2");
         assertThat(namesWhere(services, true)).containsExactlyInAnyOrder(
-                "alloy", "mimir", "loki", "tempo", "grafana", "observability-sample", "toxiproxy");
+                "alloy", "mimir", "loki", "tempo", "grafana", "observability-sample", "invariant-checker", "toxiproxy");
         assertThat(services.entrySet()).filteredOn(entry -> entry.getValue().containsKey("profiles"))
                 .allSatisfy(entry -> assertThat(entry.getValue().get("profiles")).isEqualTo(
                         List.of(entry.getKey().equals("toxiproxy") ? "chaos" : "observability")));

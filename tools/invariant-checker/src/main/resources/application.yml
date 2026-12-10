@@ -1,0 +1,10 @@
+spring:
+  application:
+    name: invariant-checker
+server:
+  # 8095 is the observability sample's (00 §13)
+  port: 8096
+# tpe.invariant-checker: the standbys and the read-only role of the deployment (26 §12), set per environment:
+#   payments / ledger / csm: url, username, password
+#   admin: <service>: base URL of its admin API
+# The windows and tolerances default to the services' production values (InvariantCheckerProperties).

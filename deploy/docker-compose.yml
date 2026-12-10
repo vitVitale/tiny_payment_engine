@@ -94,7 +94,7 @@ services:
       - "19095:19095"
 
   # ---- profile `observability` (specs/26-observability.md §13), off by default:
-  #   ./mvnw -pl tests/observability-sample -am package -DskipTests
+  #   ./mvnw -pl tests/observability-sample,tools/invariant-checker -am package -DskipTests
   #   docker compose -f deploy/docker-compose.yml --profile observability up -d --wait
   # Grafana on http://localhost:3000, OTLP on localhost:4317 / 4318. Tenant tpe-local.
 
@@ -213,6 +213,39 @@ services:
       retries: 60
     depends_on:
       - alloy
+
+  # the production invariant checks (26 §12) over whatever the services left in the local databases, through the
+  # read-only role of postgres/init.sql (a data volume older than that role needs `docker compose down -v`); no
+  # standbys locally, so the local profile reads the primaries. tools/invariant-checker, built beforehand
+  invariant-checker:
+    profiles: [observability]
+    image: eclipse-temurin:25.0.5_8-jre
+    command: ["java", "-jar", "/app/invariant-checker.jar"]
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+      TPE_INVARIANT_CHECKER_PAYMENTS_URL: jdbc:postgresql://postgres:5432/payments
+      TPE_INVARIANT_CHECKER_LEDGER_URL: jdbc:postgresql://postgres:5432/ledger
+      TPE_INVARIANT_CHECKER_CSM_URL: jdbc:postgresql://postgres:5432/csm
+      OTEL_SERVICE_NAME: invariant-checker
+      OTEL_RESOURCE_ATTRIBUTES: service.namespace=tpe,service.version=local,service.instance.id=tpe-invariant-checker-1,deployment.environment.name=local
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://alloy:4317
+    labels:
+      tpe.io/scrape: "true"
+      tpe.io/port: "8096"
+    ports:
+      - "8096:8096"
+    volumes:
+      - ../tools/invariant-checker/target/invariant-checker-exec.jar:/app/invariant-checker.jar:ro
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8096 && printf 'GET /actuator/health/readiness HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 2s
+      timeout: 5s
+      retries: 60
+    depends_on:
+      postgres:
+        condition: service_healthy
+      alloy:
+        condition: service_started
 
 volumes:
   postgres-data:

@@ -14,14 +14,72 @@
     <artifactId>invariant-checker</artifactId>
 
     <!-- The global invariant checks of specs/20-testing-strategy.md §3: one implementation for the system tests, the
-         soak and the production job (specs/26-observability.md §12). Plain JDBC, no driver: the caller brings it. -->
+         soak and the production job (specs/26-observability.md §12). The checks are plain JDBC, no driver: the caller
+         brings it. The job (com.tpe.invariantchecker.job) is the runnable jar target/invariant-checker-exec.jar; its
+         Spring Boot runtime is optional, so the system tests depend on the checks alone. -->
     <dependencies>
-        <!-- negative tests: the ledger schema from ledger-service's migrations, seeded with each violation -->
+        <!-- the answers the gateway journalled, read back for INV-6 in production (GatewayJournal) -->
+        <dependency>
+            <groupId>com.tpe</groupId>
+            <artifactId>iso20022-model</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <!-- the job -->
+        <dependency>
+            <groupId>com.tpe</groupId>
+            <artifactId>observability</artifactId>
+            <version>${project.version}</version>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-actuator</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-opentelemetry</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-restclient</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>com.zaxxer</groupId>
+            <artifactId>HikariCP</artifactId>
+            <optional>true</optional>
+        </dependency>
         <dependency>
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- MutableClock (00 §6) -->
+        <dependency>
+            <groupId>com.tpe</groupId>
+            <artifactId>payment-domain</artifactId>
+            <version>${project.version}</version>
+            <type>test-jar</type>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.awaitility</groupId>
+            <artifactId>awaitility</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <!-- negative tests: the ledger schema from ledger-service's migrations, seeded with each violation -->
         <dependency>
             <groupId>org.flywaydb</groupId>
             <artifactId>flyway-database-postgresql</artifactId>
@@ -33,4 +91,23 @@
             <scope>test</scope>
         </dependency>
     </dependencies>
+
+    <build>
+        <!-- target/invariant-checker.jar, the library, and target/invariant-checker-exec.jar, the job -->
+        <finalName>invariant-checker</finalName>
+        <plugins>
+            <!-- the job: target/invariant-checker-exec.jar, mounted by deploy/docker-compose.yml; the plain jar stays
+                 the library the system tests depend on -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <configuration>
+                    <classifier>exec</classifier>
+                    <!-- the job's runtime is optional for the library's users, not for the job -->
+                    <includeOptional>true</includeOptional>
+                    <mainClass>com.tpe.invariantchecker.job.InvariantCheckerApplication</mainClass>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
 </project>

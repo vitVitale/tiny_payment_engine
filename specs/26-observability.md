@@ -484,6 +484,27 @@ and `tpe_invariant_check_duration_seconds{check}`. Violations alert through the 
 a check that stops running alerts as `InvariantCheckStale`. INV-14 is checked continuously by the gateway redaction
 flag (§6.2) instead of a daily scan.
 
+The job (`com.tpe.invariantchecker.job`, the runnable `invariant-checker-exec.jar`, port 8096) runs every check at
+start and then at its 25 §6 interval, each on its own thread (`ProductionChecks`):
+
+- **What it checks.** A system test knows its payments and waits for quiescence; the job takes the payments accepted
+  in the last 24 h but at least 1 h ago, and final at least 1 h ago if final (INV-3, -4, -6, -7, -11), plus, for INV-11, every payment whose pending action
+  is overdue now, however young, and the gateway's pending transmissions and open incoming transfers. INV-1, -2 and
+  -12 read the whole ledger.
+- **Its evidence.** Where the system tests read the simulator and the topics, the job reads the services' own
+  records: INV-5 the gateway's `outgoing_transfers.delivered_at` (in flight up to `tpe.csm.timeouts.connect + read` and headroom, 2 s),
+  INV-6 the answers `pacs.002` in the gateway's message journal that reached the CSM, INV-7 the final events in payment-orchestrator's
+  outbox (kept 7 days after publishing, so the window stays below that). INV-8 and INV-9 are not in 25 §6; INV-10
+  waits for UC-12 and INV-13 for the notifications track.
+- **Its access.** The role `invariant_checker`, created by the deployment (locally `deploy/postgres/init.sql`), can
+  only `SELECT` the service tables and its transactions are read-only. A connection to a database that is not in
+  recovery fails the check that asked for it, except with `tpe.invariant-checker.allow-primary`, which the job
+  refuses outside the `local` profile. The services' admin APIs are read through a `GET`-only client that carries the
+  `tpe-invariant-checker` `ops:read` token once the client exists (ADR-012); no check needs one yet.
+- **Its metrics.** A run that fails (a database down, no standby) changes neither gauge and is timed like any run.
+  Before its first completed run a check's violations are `NaN` and its last success 0, so a check that never runs
+  is stale too. Each violation of a run (the first 20) is logged at `WARN` with its subject.
+
 ## 13. Environments
 
 | Environment | Stack | Purpose |
