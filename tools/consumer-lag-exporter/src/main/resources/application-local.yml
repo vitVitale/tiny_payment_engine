@@ -1,0 +1,4 @@
+# Local compose stack (specs/00-engineering-baseline.md §13)
+tpe:
+  consumer-lag-exporter:
+    bootstrap-servers: localhost:9092

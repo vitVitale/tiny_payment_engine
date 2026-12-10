@@ -27,7 +27,9 @@ Kafka; there is no service mesh.
 - **One principal per service:** `svc-<artifactId>` (for example `svc-csm-gateway`). For rotation without downtime each
   service has two users, `-a` and `-b`, with identical ACLs ([ADR-017](ADR-017-secrets-keys-and-encryption-at-rest.md)).
   Operational principals: `svc-kafka-init` (create topics and ACLs only), `svc-consumer-lag-exporter` (describe
-  groups and topics), `ops-dlt` (read `*.dlt`).
+  groups and topics; `READ` on every topic, to read the timestamp of the record at each committed offset with a
+  consumer of no group, and on its own group `consumer-lag-exporter`, whose membership elects the one active replica
+  of [26 §10](../../specs/26-observability.md#10-platform-exporters); it never commits), `ops-dlt` (read `*.dlt`).
 - **Deny by default:** `allow.everyone.if.no.acl.found=false`; super users are the broker principals only.
 - **ACLs follow the topic table of [02 §2](../../specs/02-messaging-contracts.md#2-topics)**:
 

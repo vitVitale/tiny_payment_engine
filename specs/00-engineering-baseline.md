@@ -343,7 +343,7 @@ docker compose -f deploy/docker-compose.yml up -d --build    # whole stack incl.
 | Kafka | 9092 | |
 | mock OAuth2 issuer | 8099 | |
 | profile `observability` ([26 §13](26-observability.md#13-environments)): Grafana / OTLP gRPC, HTTP / Alloy UI | 3000 / 4317, 4318 / 12345 | |
-| profile `observability`: Mimir / Loki / Tempo / sample workload / invariant-checker | 9009 / 3100 / 3200 / 8095 / 8096 | |
+| profile `observability`: Mimir / Loki / Tempo / sample workload / invariant-checker / consumer-lag-exporter (2 replicas, compose network only) | 9009 / 3100 / 3200 / 8095 / 8096 / 8097 | |
 
 Profiles: `local` (compose hosts, debug logging off, funding endpoint enabled), `test` (Testcontainers),
 `systemtest` (compose stack with shortened deadlines and retry schedules, values in
