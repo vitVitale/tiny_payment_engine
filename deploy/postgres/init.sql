@@ -33,3 +33,25 @@ REVOKE ALL ON DATABASE notification FROM PUBLIC;
 -- the default databases are not for services either
 REVOKE ALL ON DATABASE postgres FROM PUBLIC;
 REVOKE ALL ON DATABASE template1 FROM PUBLIC;
+
+-- tools/invariant-checker reads payments, ledger and csm through this role, never a service's own
+-- (specs/26-observability.md §12): it can read their tables, now and as each service's migrations create them, and
+-- write nothing. In production the role is the deployment's, on the standbys.
+CREATE ROLE invariant_checker LOGIN PASSWORD 'invariant_checker-local';
+ALTER ROLE invariant_checker SET default_transaction_read_only = on;
+GRANT CONNECT ON DATABASE payments, ledger, csm TO invariant_checker;
+
+\connect payments
+GRANT USAGE ON SCHEMA public TO invariant_checker;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO invariant_checker;
+ALTER DEFAULT PRIVILEGES FOR ROLE payments IN SCHEMA public GRANT SELECT ON TABLES TO invariant_checker;
+
+\connect ledger
+GRANT USAGE ON SCHEMA public TO invariant_checker;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO invariant_checker;
+ALTER DEFAULT PRIVILEGES FOR ROLE ledger IN SCHEMA public GRANT SELECT ON TABLES TO invariant_checker;
+
+\connect csm
+GRANT USAGE ON SCHEMA public TO invariant_checker;
+GRANT SELECT ON ALL TABLES IN SCHEMA public TO invariant_checker;
+ALTER DEFAULT PRIVILEGES FOR ROLE csm IN SCHEMA public GRANT SELECT ON TABLES TO invariant_checker;

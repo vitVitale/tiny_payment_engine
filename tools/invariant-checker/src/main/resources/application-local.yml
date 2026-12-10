@@ -1,0 +1,21 @@
+# Local compose stack (specs/00-engineering-baseline.md §13): no standbys, so the primaries, through the read-only
+# role of deploy/postgres/init.sql
+tpe:
+  invariant-checker:
+    allow-primary: true
+    payments:
+      url: jdbc:postgresql://localhost:5432/payments
+      username: invariant_checker
+      password: invariant_checker-local
+    ledger:
+      url: jdbc:postgresql://localhost:5432/ledger
+      username: invariant_checker
+      password: invariant_checker-local
+    csm:
+      url: jdbc:postgresql://localhost:5432/csm
+      username: invariant_checker
+      password: invariant_checker-local
+    admin:
+      payment-orchestrator: http://localhost:8081
+      ledger-service: http://localhost:8082
+      csm-gateway: http://localhost:8085
