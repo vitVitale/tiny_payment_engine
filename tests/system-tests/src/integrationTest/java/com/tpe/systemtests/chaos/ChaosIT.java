@@ -29,6 +29,12 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.AdminClientConfig;
+import org.apache.kafka.clients.admin.OffsetSpec;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
+import org.apache.kafka.common.TopicPartition;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -76,6 +82,8 @@ class ChaosIT extends PaymentSystemTest {
     private static final Duration RELAY_SAMPLE = Duration.ofMillis(250);
     /** CH-02 kills once the slow link has a send in flight: some of the next twenty payments go that way. */
     private static final int PAYMENTS_TO_A_SLOW_SEND = 20;
+    private static final String CSM_OUTBOUND_COMMANDS = "csm.outbound.commands";
+    private static final String CSM_GATEWAY_GROUP = "csm-gateway";
 
     /**
      * CH-04: some payments answered before the cut; the cut, longer than the answer deadline and the transmit window,
@@ -93,19 +101,23 @@ class ChaosIT extends PaymentSystemTest {
      * investigation at its deadline. The load has incoming payments as well: each is answered by our verdict, none by
      * the gateway's answer deadline ({@code DEADLINE}), and settled: the verdicts on the killed instance's partitions
      * of {@code csm.outbound.commands} move to the other once its consumer's session (3 s) ends, before the answer
-     * deadline (specs/15-csm-gateway.md §4, #158).
+     * deadline (specs/15-csm-gateway.md §4, #158). That holds for a verdict the killed instance would have consumed at
+     * once, so it is killed only once the group has consumed every command produced so far: a restarted instance takes
+     * its partitions while still cold, and one killed then left a verdict it had sat on for a second and a half to wait
+     * for its session as well, past the deadline. A verdict produced after that moment waits for the session alone.
      */
     @Test
     void CH_02_aGatewayKilledMidSendLeavesItsTransmissionsToTheOtherBeforeSendBy() throws Exception {
         List<String> claimedWhenKilled = new ArrayList<>();
         secondCsmGatewayLink().delayResponses(SLOW_SEND);
-        try (Load load = new Load("CH-02", FIRST_KILL.plus(KILL_EVERY.multipliedBy(KILLS)),
-                EnumSet.of(Flow.OUTGOING, Flow.INCOMING))) {
+        try (Admin kafka = Admin.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092"));
+                Load load = new Load("CH-02", FIRST_KILL.plus(KILL_EVERY.multipliedBy(KILLS)),
+                        EnumSet.of(Flow.OUTGOING, Flow.INCOMING))) {
             Instant started = Instant.now();
             for (int kill = 0; kill < KILLS; kill++) {
                 awaitInstant(started.plus(FIRST_KILL).plus(KILL_EVERY.multipliedBy(kill)));
                 await().atMost(LOAD_PERIOD.multipliedBy(PAYMENTS_TO_A_SLOW_SEND)).pollInterval(Duration.ofMillis(20))
-                        .until(() -> !slowClaims().isEmpty());
+                        .until(() -> !slowClaims().isEmpty() && commandsConsumed(kafka));
                 claimedWhenKilled.addAll(slowClaims());
                 secondCsmGateway().kill();
                 secondCsmGateway().start();
@@ -426,6 +438,26 @@ class ChaosIT extends PaymentSystemTest {
     private static List<Double> relayActive() {
         return orchestratorServices().stream()
                 .map(service -> Scrape.value(service, "tpe_relay_active", Map.of())).toList();
+    }
+
+    /**
+     * Whether the csm-gateway group has committed an offset at the end of every partition of
+     * {@code csm.outbound.commands}: no command, and so no verdict, waits on an instance.
+     */
+    private static boolean commandsConsumed(Admin kafka) throws Exception {
+        Map<TopicPartition, OffsetAndMetadata> committed = kafka.listConsumerGroupOffsets(CSM_GATEWAY_GROUP)
+                .partitionsToOffsetAndMetadata().get();
+        var partitions = kafka.describeTopics(List.of(CSM_OUTBOUND_COMMANDS)).allTopicNames().get()
+                .get(CSM_OUTBOUND_COMMANDS).partitions().stream()
+                .map(partition -> new TopicPartition(CSM_OUTBOUND_COMMANDS, partition.partition()))
+                .toList();
+        var ends = kafka.listOffsets(partitions.stream()
+                .collect(Collectors.toMap(partition -> partition, partition -> OffsetSpec.latest())))
+                .all().get();
+        return partitions.stream().allMatch(partition -> {
+            OffsetAndMetadata offset = committed.get(partition);
+            return (offset == null ? 0 : offset.offset()) >= ends.get(partition).offset();
+        });
     }
 
     /**

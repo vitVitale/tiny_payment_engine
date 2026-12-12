@@ -52,6 +52,10 @@ public class HttpRiskAssessments implements RiskAssessments {
     public RiskAnswer assess(Payment payment, PaymentDirection assessed, Duration readTimeout) {
         var factory = new JdkClientHttpRequestFactory(http);
         factory.setReadTimeout(readTimeout);
+        // No gzip: Spring's read timeout closes the body from a timer thread, and a GZIPInputStream closed under a
+        // read in progress fails with a NullPointerException instead of an IOException, so a stalled answer would be
+        // neither a timeout nor retryable. risk-service answers small JSON bodies uncompressed anyway.
+        factory.enableCompression(false);
         Direction direction = Direction.valueOf(assessed.name());
         AssessmentRequest request = new AssessmentRequest(AssessmentRequest.assessmentId(payment.paymentId(),
                 direction), payment.paymentId(), direction, payment.txId(), payment.amount(),

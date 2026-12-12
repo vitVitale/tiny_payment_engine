@@ -8,9 +8,11 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -35,9 +37,12 @@ public final class TopicRecorder implements AutoCloseable {
     public static final List<String> DEAD_LETTER_TOPICS = List.of("csm.outbound.commands.dlt",
             "csm.inbound.events.dlt", "payments.events.dlt", "accounts.events.dlt");
 
-    /** One record as read: its topic, key, {@code tpe-message-type}, value, DLT reason if any, and when it was read. */
-    public record Recorded(String topic, String key, String type, String value, String deadLetterReason,
-            Instant readAt) {}
+    /**
+     * One record as read: its topic, key, {@code tpe-message-type}, {@code tpe-event-id}, value, DLT reason if any, and
+     * when it was read.
+     */
+    public record Recorded(String topic, String key, String type, String eventId, String value,
+            String deadLetterReason, Instant readAt) {}
 
     private static final Clock CLOCK = Clock.systemUTC();
 
@@ -88,10 +93,20 @@ public final class TopicRecorder implements AutoCloseable {
                 .toList();
     }
 
-    /** The final events of {@code payments}, for INV-7. */
+    /**
+     * The final events of {@code payments}, for INV-7: one per {@code tpe-event-id}, the outbox row it was published
+     * from. The relay may publish a row again when it did not see the ack of a send that reached the broker
+     * (specs/01-shared-libraries.md §3.3, MSG-AC-02): the same event twice, which consumers deduplicate; the
+     * production check counts the outbox rows too (invariant-checker {@code OrchestratorOutbox}). A second event, a
+     * row of its own, still counts.
+     */
     public List<EventInvariants.FinalEvent> finalEvents(Collection<UUID> payments) {
-        return payments.stream().flatMap(payment -> records(PAYMENTS_EVENTS, payment.toString()).stream()
-                .map(record -> new EventInvariants.FinalEvent(payment, record.type()))).toList();
+        return payments.stream().flatMap(payment -> {
+            Set<String> seen = new HashSet<>();
+            return records(PAYMENTS_EVENTS, payment.toString()).stream()
+                    .filter(record -> record.eventId() == null || seen.add(record.eventId()))
+                    .map(record -> new EventInvariants.FinalEvent(payment, record.type()));
+        }).toList();
     }
 
     /** When the first final event of {@code payment} was read, if one was. */
@@ -117,7 +132,8 @@ public final class TopicRecorder implements AutoCloseable {
             while (true) {
                 for (ConsumerRecord<String, String> record : consumer.poll(Duration.ofMillis(100))) {
                     records.add(new Recorded(record.topic(), record.key(),
-                            header(record.headers(), MessageHeaders.MESSAGE_TYPE), record.value(),
+                            header(record.headers(), MessageHeaders.MESSAGE_TYPE),
+                            header(record.headers(), MessageHeaders.EVENT_ID), record.value(),
                             header(record.headers(), MessageHeaders.DLT_REASON), CLOCK.instant()));
                 }
             }

@@ -839,7 +839,7 @@ public abstract class PaymentSystemTest extends LedgerSystemTest {
             for (String topic : List.of(TopicRecorder.PAYMENTS_EVENTS, TopicRecorder.CSM_OUTBOUND_COMMANDS)) {
                 RECORDER.mentioning(topic, payment.toString()).forEach(record ->
                         bundle.append(topic).append('\t').append(record.key()).append('\t').append(record.type())
-                                .append('\n'));
+                                .append('\t').append(record.eventId()).append('\n'));
             }
         }
         bundle.append("== dead letters\n").append(RECORDER.deadLetters().stream().map(Object::toString)
