@@ -14,6 +14,8 @@ permissions:
 env:
   PLANTUML_VERSION: 1.2026.8
   PLANTUML_SHA256: 0f77e5f769836b3dee340e207fe497c3e4c43e973d559e3c306915da9c32e34c
+  # promtool of the SLO rules job
+  PROMETHEUS_VERSION: v3.5.0
 
 jobs:
   build:
@@ -81,6 +83,19 @@ jobs:
           java-version: '25'
       - name: Check traceability
         run: java tools/traceability-check/src/main/java/com/tpe/traceabilitycheck/TraceabilityCheck.java
+
+  # specs/26-observability.md §8.1: promtool checks and tests the committed rules. The drift check (the committed
+  # rules match deploy/slo) is tools/slo-rules' GeneratedRulesTest in the build job.
+  slo-rules:
+    name: SLO rules (promtool)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check and test the rules
+        run: |
+          docker run --rm -v "$PWD/deploy/observability/rules:/rules" -w /rules --entrypoint sh \
+            "prom/prometheus:$PROMETHEUS_VERSION" \
+            -c 'promtool check rules generated/*.rules.yml && promtool test rules tests/*.test.yml'
 
   local-stack:
     name: Local stack smoke check (step 5)

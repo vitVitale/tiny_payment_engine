@@ -1,0 +1,11 @@
+service: sample-service
+tier: 1
+team: sample-team
+slos:
+  - id: SLO-SMP-03
+    description: accepted → SendCreditTransfer in outbox ≤ 1 s
+    objective: 0.99
+    sli:
+      latency:
+        histogram: tpe_payment_stage_duration_seconds{application="sample-service",stage="ACCEPTED_TO_SEND"}
+        threshold: 1

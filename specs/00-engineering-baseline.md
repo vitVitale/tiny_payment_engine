@@ -364,7 +364,8 @@ smoke check of this stack are in the [README](../README.md#local-stack).
 Pipeline on every pull request and on `main`:
 
 1. `./mvnw -B verify` — compile, unit tests (including Pact consumer tests, which write the pact files), Testcontainers
-   integration tests, ArchUnit, contract golden-sample tests, OpenAPI drift check, Enforcer rules.
+   integration tests, ArchUnit, contract golden-sample tests, OpenAPI drift check, SLO rules drift check
+   ([26 §8.1](26-observability.md#81-rule-sources)), Enforcer rules.
 2. `./mvnw -B -Ppact-verify verify` — every provider verifies this commit's pacts and those of the last release in
    `pacts/released/` ([20 §10.3](20-testing-strategy.md#103-verifying-pacts)). On `main`, and on demand, also the
    schema-compatibility check of [20 §1](20-testing-strategy.md#1-test-levels) (`.github/scripts/schema-compatibility-check.sh`):
@@ -372,7 +373,8 @@ Pipeline on every pull request and on `main`:
    migrating from this commit's scripts (`spring.flyway.locations`), so a migration that breaks the release still
    running during a rolling deploy fails (§9). Before the first release it logs that there is nothing to check.
 3. `plantuml -checkonly architecture/**/*.puml`; the traceability check of
-   [20 §1](20-testing-strategy.md#1-test-levels) against `origin/main` (command in the [README](../README.md#traceability-check)).
+   [20 §1](20-testing-strategy.md#1-test-levels) against `origin/main` (command in the [README](../README.md#traceability-check));
+   `promtool check rules` and `promtool test rules` on `deploy/observability/rules` ([26 §8.1](26-observability.md#81-rule-sources)).
 4. Build container images (Jib or Spring Boot buildpacks), tag with commit SHA; scan the dependency tree and the images,
    and on release write the SBOM (§12.3 SEC-08).
 5. `tests/system-tests`: start the compose stack, run the scenario catalogue tagged `@smoke` on PRs, everything on `main`.
