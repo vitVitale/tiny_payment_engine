@@ -12,9 +12,12 @@ import com.tpe.iso20022model.pain002v10.PaymentTransaction105;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -31,6 +34,35 @@ class PaymentStatusIT extends PaymentApiStack {
     private static final String ID = "0192f0e4-7b1c-7cc3-a1b2-000000000101";
     private static final String DEBTOR = "DE36100100100000000001";
     private static final String READ = "payments:read";
+    private static final int WARM_UP_READS = 20;
+
+    /** Set once a status read went through without a timeout; the context, and so its clients, live for the JVM. */
+    private static boolean statusReadWarm;
+
+    @Value("${tpe.clients.orchestrator.status-timeout}")
+    private Duration statusTimeout;
+
+    /**
+     * The JVM's first status reads run through a cold client (a new JDK HttpClient connection with its h2c upgrade) to
+     * a cold WireMock, and on a slow runner the first can take longer than the read's 300 ms timeout (10 §4): it is
+     * then retried as a timeout, and the request it sent may not be in WireMock's journal, so a test that counts the
+     * orchestrator's requests sees the wrong number. Before the first test, settled payments are read until one is
+     * answered {@code 200} in less than the timeout, which no read with a timed-out attempt can be; a cold read may
+     * time out on both attempts and answer {@code 503}.
+     */
+    @BeforeEach
+    void theStatusReadIsWarm() {
+        for (int read = 1; !statusReadWarm; read++) {
+            assertThat(read).as("status reads to warm up, none answered within %s", statusTimeout)
+                    .isLessThanOrEqualTo(WARM_UP_READS);
+            orchestratorAnswers("status-settled");
+            long start = System.nanoTime();
+            ResponseEntity<JsonNode> response = status(Tokens.customer(READ, DEBTOR));
+            long took = System.nanoTime() - start;
+            statusReadWarm = response.getStatusCode().value() == 200 && took < statusTimeout.toNanos();
+        }
+        ORCHESTRATOR.resetAll();
+    }
 
     /** UC-07 3, for every internal state an outgoing payment has: the pending view with its state swapped in. */
     @ParameterizedTest
