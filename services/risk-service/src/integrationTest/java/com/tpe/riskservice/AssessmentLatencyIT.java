@@ -2,7 +2,10 @@ package com.tpe.riskservice;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.tpe.observability.test.PrometheusScrape;
+import io.micrometer.prometheusmetrics.PrometheusMeterRegistry;
 import java.lang.management.CompilationMXBean;
+import java.lang.management.GarbageCollectorMXBean;
 import java.lang.management.ManagementFactory;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -26,9 +29,17 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Assessment p99 ≤ 50 ms with 1 M rows in {@code assessments} (specs/14-risk-service.md §8, RSK-AC-04): every
- * outgoing assessment reads the payer's history for the velocity and new-payee rules. Component level on the CI
- * Testcontainers setup, an open load of 200 assessments/s, measured from the scheduled start.
+ * Assessment p99 ≤ 50 ms service-side with 1 M rows in {@code assessments} (specs/14-risk-service.md §9, RSK-AC-04):
+ * every outgoing assessment reads the payer's history for the velocity and new-payee rules. Component level on the CI
+ * Testcontainers setup, an open load of 200 assessments/s.
+ *
+ * <p>The criterion is evaluated as SLO-RSK-02 is in production and in the performance run (specs/20-testing-strategy.md
+ * §6): from the service's own {@code tpe.risk.assessment.duration}, the share of the window's assessments in the
+ * {@code le="0.05"} bucket of {@code /actuator/prometheus}, at least 99 %. The load generator shares the JVM and the
+ * runner's CPUs with the service, Postgres and Kafka, so a single stall of 100 ms or more (a GC pause, the runner
+ * taking a CPU away) delays every assessment the load scheduled during it; measured from the scheduled start, that
+ * backlog alone exceeded 1 % of a 10 s window on CI while the service answered within the target. The client-side view
+ * from the scheduled start is still reported in the failure message, with the window's GCs, JIT and longest stall.
  *
  * <p>The criterion is about a service in steady state with a table of that size, so the measured window starts only
  * once both have settled. The bulk load is vacuumed and checkpointed, so no autovacuum or WAL-triggered checkpoint of
@@ -53,9 +64,14 @@ class AssessmentLatencyIT extends RiskStack {
     private static final int QUIET_ROUNDS = 2;
     private static final double JIT_QUIET = 0.05;
     private static final Duration TARGET = Duration.ofMillis(50);
+    private static final double OBJECTIVE = 0.99;
+    private static final String TIMER = "tpe_risk_assessment_duration_seconds";
 
     @Autowired
     JdbcClient jdbc;
+
+    @Autowired
+    PrometheusMeterRegistry prometheus;
 
     private final JsonMapper json = JsonMapper.builder().build();
     private final HttpClient client = HttpClient.newBuilder()
@@ -74,25 +90,118 @@ class AssessmentLatencyIT extends RiskStack {
         CompilationMXBean jit = ManagementFactory.getCompilationMXBean();
         int rounds = 0;
         int quiet = 0;
-        long warmUpP99;
+        Sli warmUp;
         long warmUpJitMillis;
         do {
             long compiled = jit.getTotalCompilationTime();
-            warmUpP99 = p99(run(payers, WARM_UP));
+            Sli before = sli();
+            run(payers, WARM_UP);
+            warmUp = sli().since(before);
             warmUpJitMillis = jit.getTotalCompilationTime() - compiled;
             rounds++;
-            boolean settled = warmUpP99 <= TARGET.toNanos() && warmUpJitMillis <= WARM_UP.toMillis() * JIT_QUIET;
+            boolean settled = warmUp.ratio() >= OBJECTIVE && warmUpJitMillis <= WARM_UP.toMillis() * JIT_QUIET;
             quiet = settled ? quiet + 1 : 0;
         } while (quiet < QUIET_ROUNDS && rounds < WARM_UP_ROUNDS);
 
+        long gcCount = gcCount();
+        long gcMillis = gcMillis();
+        long compiled = jit.getTotalCompilationTime();
+        Sli before = sli();
+        StallMeter stalls = StallMeter.start();
         long[] latencies = run(payers, RUN);
+        long longestStall = stalls.stop();
+        Sli window = sli().since(before);
 
-        assertThat(Duration.ofNanos(p99(latencies)))
-                .as("p99 of %d assessments (max %d ms) after %d warm-up rounds of %s, the last with p99 %d ms and "
-                                + "%d ms of JIT compilation", latencies.length,
-                        TimeUnit.NANOSECONDS.toMillis(Arrays.stream(latencies).max().orElseThrow()), rounds, WARM_UP,
-                        TimeUnit.NANOSECONDS.toMillis(warmUpP99), warmUpJitMillis)
-                .isLessThanOrEqualTo(TARGET);
+        assertThat(window.total()).as("assessments the service timed in the window").isEqualTo(latencies.length);
+        assertThat(window.ratio())
+                .as("share of %d assessments within %s service-side, after %d warm-up rounds of %s, the last with "
+                                + "%.2f %% within and %d ms of JIT compilation; client-side from the scheduled start "
+                                + "p99 %d ms, max %d ms; in the window %d GCs of %d ms in all, %d ms of JIT "
+                                + "compilation, the JVM's longest stall %d ms", latencies.length, TARGET, rounds,
+                        WARM_UP, warmUp.ratio() * 100, warmUpJitMillis,
+                        TimeUnit.NANOSECONDS.toMillis(p99(latencies)),
+                        TimeUnit.NANOSECONDS.toMillis(Arrays.stream(latencies).max().orElseThrow()),
+                        gcCount() - gcCount, gcMillis() - gcMillis, jit.getTotalCompilationTime() - compiled,
+                        TimeUnit.NANOSECONDS.toMillis(longestStall))
+                .isGreaterThanOrEqualTo(OBJECTIVE);
+    }
+
+    /** The SLO-RSK-02 SLI's counts since the service started: all assessments, and those within {@link #TARGET}. */
+    private record Sli(long total, long within) {
+
+        Sli since(Sli earlier) {
+            return new Sli(total - earlier.total, within - earlier.within);
+        }
+
+        double ratio() {
+            return total == 0 ? 0 : (double) within / total;
+        }
+    }
+
+    /** Summed over every {@code direction} and {@code decision}, as the SLI query of SLO-RSK-02 does. */
+    private Sli sli() {
+        String threshold = Double.toString(TARGET.toNanos() / 1e9);
+        double total = 0;
+        double within = 0;
+        for (PrometheusScrape.Series series : PrometheusScrape.parse(prometheus.scrape()).series()) {
+            if (series.name().equals(TIMER + "_count")) {
+                total += series.value();
+            } else if (series.name().equals(TIMER + "_bucket") && threshold.equals(series.labels().get("le"))) {
+                within += series.value();
+            }
+        }
+        return new Sli(Math.round(total), Math.round(within));
+    }
+
+    private static long gcCount() {
+        return ManagementFactory.getGarbageCollectorMXBeans().stream()
+                .mapToLong(GarbageCollectorMXBean::getCollectionCount).sum();
+    }
+
+    private static long gcMillis() {
+        return ManagementFactory.getGarbageCollectorMXBeans().stream()
+                .mapToLong(GarbageCollectorMXBean::getCollectionTime).sum();
+    }
+
+    /**
+     * How long the JVM stopped running a thread that only sleeps 1 ms at a time, at most, while it ran: a GC pause, a
+     * safepoint or a CPU the runner took away stops the service and the load alike, and shows here as well.
+     */
+    private static final class StallMeter {
+
+        private final Thread thread;
+        private volatile boolean running = true;
+        private volatile long longest;
+
+        private StallMeter() {
+            thread = Thread.ofPlatform().daemon().name("stall-meter").unstarted(this::measure);
+        }
+
+        static StallMeter start() {
+            var meter = new StallMeter();
+            meter.thread.start();
+            return meter;
+        }
+
+        private void measure() {
+            long sleep = TimeUnit.MILLISECONDS.toNanos(1);
+            while (running) {
+                long before = System.nanoTime();
+                try {
+                    Thread.sleep(Duration.ofNanos(sleep));
+                } catch (InterruptedException e) {
+                    return;
+                }
+                longest = Math.max(longest, System.nanoTime() - before - sleep);
+            }
+        }
+
+        /** The longest stall in nanoseconds. */
+        long stop() throws InterruptedException {
+            running = false;
+            thread.join();
+            return longest;
+        }
     }
 
     private static long p99(long[] latencies) {

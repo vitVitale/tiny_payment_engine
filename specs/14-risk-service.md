@@ -262,7 +262,9 @@ EU-list screening is **never** done per payment (UC-09 NFR).
 - **RSK-AC-02** Same `assessmentId` twice → same stored decision, one row.
 - **RSK-AC-03** A non-EU list hit on the creditor name → `DENY RR04`; an EU list entry with the same name → `ALLOW`
   (no per-payment EU screening). (UC-04 2a, UC-09 NFR)
-- **RSK-AC-04** Assessment p99 ≤ 50 ms with 1 M rows in `assessments`.
+- **RSK-AC-04** Assessment p99 ≤ 50 ms service-side with 1 M rows in `assessments`, under an open load of 200/s:
+  at least 99 % of the window's assessments in the 50 ms bucket of `tpe.risk.assessment.duration`, the SLI of
+  SLO-RSK-02 ([20 §6](20-testing-strategy.md#6-performance)); the client-side p99 is reported alongside.
 - **RSK-AC-05** New list version → `LIST_UPDATE` run starts within 1 min of import; high-confidence hit blocks all
   accounts of the customer provisionally within minutes, before any review. (UC-09 4, NFR)
 - **RSK-AC-06** Confirm → `SANCTIONS` block on all accounts; subsequent outgoing and incoming payments for them fail
