@@ -1,0 +1,10 @@
+service: payment-orchestrator
+tier: 0
+team: payments-core
+slos:
+  - id: SLO-ORC-09
+    description: csm.inbound.events consumer lag ≤ 1 s
+    objective: 0.999
+    sli:
+      timeslice:
+        bad_when: max(tpe_consumer_lag_seconds{group="payment-orchestrator",topic="csm.inbound.events"}) > 1

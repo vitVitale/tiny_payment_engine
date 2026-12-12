@@ -1,0 +1,150 @@
+# promtool tests of the generated payment-orchestrator SLO rules (specs/26-observability.md §8.1, 25 §9.1, §9.3).
+# Run: promtool test rules deploy/observability/rules/tests/*.test.yml (CI job "SLO rules").
+rule_files:
+  - ../generated/payment-orchestrator.rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  # SLO-ORC-01 (objective 99.99 %, fast burn above 14.4 × 0.0001 = 0.144 % errors), 600 submits a minute:
+  # healthy for 60 min, 1 % server errors from minute 61 to 90, healthy again from minute 91.
+  - name: SLO-ORC-01 fast burn fires only when both windows exceed 14.4x and resets after recovery
+    interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{application="payment-orchestrator",method="POST",uri="/v1/payments",outcome="SUCCESS"}'
+        values: '0+600x60 36594+594x29 54420+600x29'
+      - series: 'http_server_requests_seconds_count{application="payment-orchestrator",method="POST",uri="/v1/payments",outcome="SERVER_ERROR"}'
+        values: '0+0x60 6+6x29 180+0x29'
+    alert_rule_test:
+      # healthy
+      - eval_time: 55m
+        alertname: SLOBurnFast
+        exp_alerts: []
+      # 5 min of errors: the 5 m window is at 0.6 % but the 1 h window only at 0.05 %
+      - eval_time: 65m
+        alertname: SLOBurnFast
+        exp_alerts: []
+      # 20 min of errors: the 1 h window is at 0.3 %, both above 0.144 %
+      - eval_time: 80m
+        alertname: SLOBurnFast
+        exp_alerts:
+          - exp_labels:
+              slo: SLO-ORC-01
+              service: payment-orchestrator
+              tier: "0"
+              team: payments-core
+              severity: page
+              sev: SEV-1
+            exp_annotations:
+              summary: "SLO-ORC-01 payment submit available: error budget burning at 14.4× over 1h and 5m"
+              runbook_url: https://github.com/vitVitale/tiny_payment_engine/blob/main/deploy/observability/runbooks/SLOBurnFast.md
+              dashboard_url: /d/slo-payment-orchestrator?var-slo=SLO-ORC-01
+      # 6 min after recovery the 5 m window still holds rate5m samples that cover the last errors (a 5 m window
+      # over 5 m rates looks back up to 10 min, 26 §8.2)
+      - eval_time: 96m
+        alertname: SLOBurnFast
+        exp_alerts:
+          - exp_labels:
+              slo: SLO-ORC-01
+              service: payment-orchestrator
+              tier: "0"
+              team: payments-core
+              severity: page
+              sev: SEV-1
+            exp_annotations:
+              summary: "SLO-ORC-01 payment submit available: error budget burning at 14.4× over 1h and 5m"
+              runbook_url: https://github.com/vitVitale/tiny_payment_engine/blob/main/deploy/observability/runbooks/SLOBurnFast.md
+              dashboard_url: /d/slo-payment-orchestrator?var-slo=SLO-ORC-01
+      # 10 min after recovery: the 1 h window is still above 0.144 %, the 5 m window is clean, so the alert resets
+      - eval_time: 100m
+        alertname: SLOBurnFast
+        exp_alerts: []
+
+  # 25 §9.3: 50 % server errors at 10 submits a minute is 50 events in 5 min, below the minimum of 100
+  - name: SLO-ORC-01 fast burn stays silent below 100 events in the short window
+    interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{application="payment-orchestrator",method="POST",uri="/v1/payments",outcome="SUCCESS"}'
+        values: '0+5x120'
+      - series: 'http_server_requests_seconds_count{application="payment-orchestrator",method="POST",uri="/v1/payments",outcome="SERVER_ERROR"}'
+        values: '0+5x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: SLOBurnFast
+        exp_alerts: []
+    promql_expr_test:
+      # both windows are far above the burn rate: only the event minimum holds the alert back
+      - expr: tpe:slo_error_ratio:5m{slo="SLO-ORC-01"} > 0.5 * 0.99 and tpe:slo_error_ratio:1h{slo="SLO-ORC-01"} > 0.5 * 0.99
+        eval_time: 90m
+        exp_samples:
+          - labels: 'tpe:slo_error_ratio:5m{slo="SLO-ORC-01",service="payment-orchestrator",tier="0",team="payments-core"}'
+            value: 0.5
+
+  # the same error share at 30 submits a minute is 150 events in 5 min: the alert fires
+  - name: SLO-ORC-01 fast burn fires at 100 events or more in the short window
+    interval: 1m
+    input_series:
+      - series: 'http_server_requests_seconds_count{application="payment-orchestrator",method="POST",uri="/v1/payments",outcome="SUCCESS"}'
+        values: '0+15x120'
+      - series: 'http_server_requests_seconds_count{application="payment-orchestrator",method="POST",uri="/v1/payments",outcome="SERVER_ERROR"}'
+        values: '0+15x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: SLOBurnFast
+        exp_alerts:
+          - exp_labels:
+              slo: SLO-ORC-01
+              service: payment-orchestrator
+              tier: "0"
+              team: payments-core
+              severity: page
+              sev: SEV-1
+            exp_annotations:
+              summary: "SLO-ORC-01 payment submit available: error budget burning at 14.4× over 1h and 5m"
+              runbook_url: https://github.com/vitVitale/tiny_payment_engine/blob/main/deploy/observability/runbooks/SLOBurnFast.md
+              dashboard_url: /d/slo-payment-orchestrator?var-slo=SLO-ORC-01
+
+  # SLO-ORC-09 (time slice): consumer lag above 1 s in minutes 10 … 13, 0.2 s otherwise
+  - name: SLO-ORC-09 counts bad minutes
+    interval: 1m
+    input_series:
+      - series: 'tpe_consumer_lag_seconds{group="payment-orchestrator",topic="csm.inbound.events",partition="0"}'
+        values: '0.2x9 3x3 0.2x20'
+      - series: 'tpe_consumer_lag_seconds{group="payment-orchestrator",topic="csm.inbound.events",partition="1"}'
+        values: '0.1x33'
+    promql_expr_test:
+      - expr: sum_over_time(tpe:slo_bad:rate5m{slo="SLO-ORC-09"}[30m])
+        eval_time: 30m
+        exp_samples:
+          - labels: '{slo="SLO-ORC-09",service="payment-orchestrator",tier="0",team="payments-core"}'
+            value: 4
+      - expr: sum_over_time(tpe:slo_events:rate5m{slo="SLO-ORC-09"}[30m])
+        eval_time: 30m
+        exp_samples:
+          - labels: '{slo="SLO-ORC-09",service="payment-orchestrator",tier="0",team="payments-core"}'
+            value: 30
+      - expr: tpe:slo_error_ratio:30m{slo="SLO-ORC-09"}
+        eval_time: 30m
+        exp_samples:
+          - labels: 'tpe:slo_error_ratio:30m{slo="SLO-ORC-09",service="payment-orchestrator",tier="0",team="payments-core"}'
+            value: 0.13333333333333333
+    alert_rule_test:
+      # a time-slice SLI has one event a minute, so no event minimum: 4 bad minutes of the last 5 page
+      - eval_time: 14m
+        alertname: SLOBurnFast
+        exp_alerts:
+          - exp_labels:
+              slo: SLO-ORC-09
+              service: payment-orchestrator
+              tier: "0"
+              team: payments-core
+              severity: page
+              sev: SEV-1
+            exp_annotations:
+              summary: "SLO-ORC-09 csm.inbound.events consumer lag ≤ 1 s: error budget burning at 14.4× over 1h and 5m"
+              runbook_url: https://github.com/vitVitale/tiny_payment_engine/blob/main/deploy/observability/runbooks/SLOBurnFast.md
+              dashboard_url: /d/slo-payment-orchestrator?var-slo=SLO-ORC-09
+      # the lag is back below 1 s for 6 min: the 5 m window is clean
+      - eval_time: 20m
+        alertname: SLOBurnFast
+        exp_alerts: []

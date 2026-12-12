@@ -1,0 +1,26 @@
+# SLOs of payment-orchestrator (specs/25-service-levels.md §5.2), the source of the burn-rate rules in
+# deploy/observability/rules/generated/ (specs/26-observability.md §8.2). Rebuild tools/slo-rules after a change.
+service: payment-orchestrator
+tier: 0
+team: payments-core
+slos:
+  - id: SLO-ORC-01
+    description: payment submit available
+    objective: 0.9999
+    sli:
+      events:
+        selector: http_server_requests_seconds_count{application="payment-orchestrator",method="POST",uri="/v1/payments"}
+        bad: outcome="SERVER_ERROR"
+  - id: SLO-ORC-03
+    description: accepted → SendCreditTransfer in outbox ≤ 1 s
+    objective: 0.99
+    sli:
+      latency:
+        histogram: tpe_payment_stage_duration_seconds{application="payment-orchestrator",stage="ACCEPTED_TO_SEND"}
+        threshold: 1
+  - id: SLO-ORC-09
+    description: csm.inbound.events consumer lag ≤ 1 s
+    objective: 0.999
+    sli:
+      timeslice:
+        bad_when: max(tpe_consumer_lag_seconds{group="payment-orchestrator",topic="csm.inbound.events"}) > 1

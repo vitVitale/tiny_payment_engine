@@ -11,5 +11,20 @@
         <relativePath>../../pom.xml</relativePath>
     </parent>
 
+    <!-- The SLO rule generator of specs/26-observability.md §8.1, §8.2: deploy/slo/<service>.yml → Prometheus rules in
+         deploy/observability/rules/generated/. The build regenerates them and fails on drift (GeneratedRulesTest). -->
     <artifactId>slo-rules</artifactId>
+
+    <dependencies>
+        <dependency>
+            <groupId>org.yaml</groupId>
+            <artifactId>snakeyaml</artifactId>
+        </dependency>
+        <!-- SloBoundaries: a latency threshold must be a configured histogram bucket (25 §11) -->
+        <dependency>
+            <groupId>com.tpe</groupId>
+            <artifactId>observability</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+    </dependencies>
 </project>
