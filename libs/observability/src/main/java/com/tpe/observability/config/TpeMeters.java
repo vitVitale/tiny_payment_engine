@@ -78,6 +78,10 @@ public final class TpeMeters {
         // 26 §7: tools/consumer-lag-exporter
         meters.put("tpe.consumer.lag.seconds", Set.of("topic", "group", "partition"));
         meters.put("tpe.consumer.lag.records", Set.of("topic", "group", "partition"));
+        // 26 §12: tools/invariant-checker
+        meters.put("tpe.invariant.violations", Set.of("check"));
+        meters.put("tpe.invariant.last.success.timestamp", Set.of("check"));
+        meters.put("tpe.invariant.check.duration", Set.of("check"));
         // 26 §4.1 self metrics
         meters.put("tpe.telemetry.spans.dropped", Set.of());
         return Collections.unmodifiableMap(meters);

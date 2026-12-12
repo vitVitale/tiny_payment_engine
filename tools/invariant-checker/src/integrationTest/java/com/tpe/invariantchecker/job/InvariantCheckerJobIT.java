@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.awaitility.Awaitility.await;
 
+import com.tpe.observability.test.PrometheusScrape;
+import com.tpe.observability.test.TelemetryAssertions;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -85,6 +87,16 @@ class InvariantCheckerJobIT {
             assertThat(gauge(metrics, "tpe_invariant_last_success_timestamp_seconds", "INV-7").orElseThrow())
                     .isGreaterThan(System.currentTimeMillis() / 1000.0 - 60);
         });
+    }
+
+    @Test
+    void itsMetricsFollowTheTelemetryContract() {
+        await().atMost(Duration.ofSeconds(30)).untilAsserted(() -> TelemetryAssertions
+                .assertThat(PrometheusScrape.parse(prometheus()))
+                .hasMeterWithTags(CheckRunner.VIOLATIONS, "check")
+                .hasMeterWithTags(CheckRunner.LAST_SUCCESS, "check")
+                .hasMeterWithTags(CheckRunner.DURATION, "check")
+                .satisfiesTelemetryContract());
     }
 
     @Test
